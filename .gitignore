@@ -1,0 +1,17 @@
+# Python environment
+.venv/
+__pycache__/
+*.pyc
+
+# Captured data & analysis artifacts (large, machine-specific, regenerated)
+data/frames/
+data/analysis/
+data/roi.json
+data/*.log
+data/*.png
+
+# OS / editor cruft
+Thumbs.db
+.DS_Store
+.vscode/
+.idea/

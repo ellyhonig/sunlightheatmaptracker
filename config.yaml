@@ -1,0 +1,34 @@
+# Sun-tracking configuration. Edit to match your setup, then run the capture daemon.
+
+camera:
+  source: 0            # OpenCV device index (0 = default webcam). Can also be an RTSP/HTTP URL string.
+  warmup_frames: 5     # frames to discard after opening (lets auto-exposure settle)
+
+location:
+  # Used only to know when it is daylight, so we don't capture (or analyze) darkness.
+  latitude: 40.6234      # ZIP 11559, Cedarhurst NY
+  longitude: -73.7243
+  timezone: America/New_York
+  # Padding around sunrise/sunset. Positive start = begin this many minutes AFTER sunrise.
+  start_offset_min: 20
+  end_offset_min: -20
+
+capture:
+  interval_min: 3      # grab one frame every N minutes during daylight
+  data_dir: data       # frames land in <data_dir>/frames/YYYY-MM-DD/HHMMSS.jpg
+
+analysis:
+  max_width: 640       # frames are downscaled to this width for analysis (memory + noise)
+  # Per-pixel sunlit threshold as a fraction of the pixel's own daily dark->bright range.
+  # 0.5 = a pixel is "in sun" when brighter than the midpoint of its darkest and brightest.
+  sun_level: 0.5
+  # A pixel needs at least this much dark->bright separation (0-1) to be considered a real
+  # sun/shade pixel at all. Below this it's flat (always shade, or always sky) -> low confidence.
+  min_separation: 0.12
+  # Chromaticity-flicker percentile above which a pixel is treated as tree/foreground (occluded).
+  # Higher = fewer pixels masked as tree. Auto-calibrated per day against this percentile.
+  occlusion_percentile: 92
+
+dashboard:
+  host: 127.0.0.1
+  port: 5000

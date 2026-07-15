@@ -1,0 +1,495 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Backyard Sun Heat Map</title>
+<style>
+  :root { --bg:#12141a; --panel:#1c1f28; --ink:#e8eaf0; --muted:#8b90a0; --accent:#ffb347;
+          --inc:#37d67a; --exc:#e0715f; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.5 system-ui, sans-serif; background:var(--bg); color:var(--ink); }
+  header { padding:16px 24px; border-bottom:1px solid #2a2e3a; }
+  header h1 { margin:0; font-size:19px; }
+  header p { margin:4px 0 0; color:var(--muted); font-size:13px; }
+  .wrap { display:flex; gap:20px; padding:20px 24px; flex-wrap:wrap; }
+  .panel { background:var(--panel); border:1px solid #2a2e3a; border-radius:12px; padding:16px; }
+  .controls { width:310px; flex:0 0 auto; }
+  .view { flex:1 1 460px; min-width:340px; }
+  h2 { font-size:13px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); margin:0 0 10px; }
+  h2:not(:first-child) { margin-top:20px; }
+  label { display:block; font-size:13px; margin:10px 0 4px; color:var(--muted); }
+  button { font:inherit; background:#2a2f3d; color:var(--ink); border:1px solid #3a4050;
+           border-radius:8px; padding:8px 12px; cursor:pointer; }
+  button:hover { background:#343b4d; }
+  button.primary { background:var(--accent); color:#1a1200; border:none; font-weight:600; }
+  button.active { background:var(--accent); color:#1a1200; border:none; }
+  .seg { display:flex; gap:6px; }
+  .seg button { flex:1; }
+  #dayList { max-height:180px; overflow:auto; border:1px solid #2a2e3a; border-radius:8px; padding:6px; }
+  .day { display:flex; align-items:center; gap:8px; padding:4px 6px; border-radius:6px; }
+  .day:hover { background:#242938; }
+  .day input { accent-color: var(--accent); }
+  .day .tag { margin-left:auto; font-size:11px; color:var(--muted); }
+  .day .tag.no { color:var(--exc); }
+  .row { display:flex; gap:8px; align-items:center; margin-top:8px; }
+  .muted { color:var(--muted); font-size:12px; }
+  input[type=range]{ width:100%; accent-color:var(--accent); }
+  .canvas-wrap { position:relative; line-height:0; }
+  canvas#view { max-width:100%; height:auto; border-radius:10px; background:#000; cursor:crosshair; touch-action:none; }
+  .legend { display:flex; align-items:center; gap:10px; margin-top:12px; font-size:12px; color:var(--muted); }
+  .bar { height:12px; flex:1; border-radius:6px;
+    background:linear-gradient(90deg,#00007f,#0000ff,#00ffff,#00ff00,#ffff00,#ff7f00,#ff0000); }
+  .hatch { display:inline-block; width:14px; height:14px; vertical-align:-2px; border-radius:3px;
+    background:repeating-linear-gradient(45deg,#333 0 3px,#666 3px 5px); }
+  .hint { font-size:12px; color:var(--muted); margin-top:8px; background:#161922;
+          border:1px solid #2a2e3a; border-radius:8px; padding:8px 10px; }
+  .pill { display:inline-block; width:10px; height:10px; border-radius:50%; vertical-align:0; margin-right:4px; }
+  #status { font-size:12px; color:var(--muted); margin-top:8px; min-height:1.2em; }
+  .tool-panel { display:none; }
+  .tool-panel.show { display:block; }
+  .readout { margin-top:10px; padding:12px; border-radius:10px; background:#161922;
+             border:1px solid #2a2e3a; text-align:center; }
+  .readout .big { font-size:30px; font-weight:700; color:var(--accent); line-height:1.1; }
+  .readout .sub { font-size:12px; color:var(--muted); margin-top:2px; }
+  label.chk { display:flex; align-items:center; gap:8px; color:var(--ink); margin:10px 0 0; cursor:pointer; }
+  label.chk input { accent-color:var(--accent); width:16px; height:16px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>☀️ Backyard Sun Heat Map</h1>
+  <p>Blue = mostly shade · Red = mostly sun. Hatched areas are not measured (tree, or outside your capture area).</p>
+</header>
+
+<div class="wrap">
+  <div class="panel controls">
+    <h2>Days</h2>
+    <div id="dayList" class="muted">loading…</div>
+    <div class="row">
+      <button id="selAll">All</button>
+      <button id="selNone">None</button>
+      <button id="analyzePending">Analyze pending</button>
+    </div>
+
+    <label>View mode</label>
+    <div class="seg" id="modes">
+      <button data-mode="average" class="active">Average</button>
+      <button data-mode="max">Sunniest</button>
+      <button data-mode="min">Shadiest</button>
+    </div>
+
+    <label class="chk"><input type="checkbox" id="showHeat" checked> Show heat map</label>
+    <label class="chk"><input type="checkbox" id="showShade" checked> Show shaded-out (no-data) areas</label>
+
+    <label>Heat opacity: <span id="alphaVal">0.6</span></label>
+    <input type="range" id="alpha" min="0.2" max="0.9" step="0.05" value="0.6">
+
+    <button class="primary" id="render" style="width:100%; margin-top:14px;">Render heat map</button>
+
+    <h2>Tool</h2>
+    <div class="seg" id="tools">
+      <button data-tool="measure" class="active">📏 Measure sun</button>
+      <button data-tool="area">✏️ Capture area</button>
+    </div>
+
+    <div class="tool-panel show" id="measurePanel">
+      <div class="hint">Press on a spot, then <b>drag down to grow</b> the circle (drag up to shrink).
+        Release to read the average % of daylight that area was in sun.</div>
+      <div id="measureReadout" class="readout">Measure a spot to see its sun %.</div>
+    </div>
+
+    <div class="tool-panel" id="areaPanel">
+      <div class="hint">Draw freehand (stylus or mouse): press and trace a loop, then release —
+        it closes into a shape. Use
+        <span class="pill" style="background:var(--inc)"></span><b>Include</b> to mark the areas you
+        care about, and <span class="pill" style="background:var(--exc)"></span><b>Exclude</b> to
+        blank out things (roof, pool, neighbor's yard). Draw as many separate shapes as you like.</div>
+      <label>Draw as</label>
+      <div class="seg" id="drawType">
+        <button data-type="include" class="active">Include</button>
+        <button data-type="exclude">Exclude</button>
+      </div>
+      <div class="row">
+        <button id="undoShape">Undo</button>
+        <button id="clearShapes">Clear all</button>
+      </div>
+      <button class="primary" id="saveArea" style="width:100%; margin-top:8px;">Save capture area &amp; re-analyze</button>
+      <button id="resetArea" style="width:100%; margin-top:6px;">Reset to default (measure whole frame)</button>
+      <div class="hint" id="areaCount">No capture-area shapes yet — the whole frame (minus the auto-detected tree) is measured.</div>
+    </div>
+  </div>
+
+  <div class="panel view">
+    <h2>Heat map</h2>
+    <div class="canvas-wrap">
+      <canvas id="view" width="640" height="480"></canvas>
+    </div>
+    <div class="legend">
+      <span>Shade</span><div class="bar"></div><span>Full sun</span>
+      <span style="margin-left:14px;"><span class="hatch"></span> not measured</span>
+    </div>
+    <div class="muted" style="margin-top:8px;">🔍 Scroll to zoom · right-drag to pan · double-click to reset zoom</div>
+    <div id="status"></div>
+  </div>
+</div>
+
+<script>
+const cv = document.getElementById("view");
+const ctx = cv.getContext("2d");
+let MODE = "measure";        // tool: measure | area
+let VIEWMODE = "average";
+let DRAWTYPE = "include";
+let DATA = null;             // {w,h,sun:Float32Array,conf,occ:Uint8Array}
+let BG = null;               // heat-map background image
+let shapes = [];             // capture-area shapes, NORMALIZED {type,cx,cy,r}
+let drag = null;             // active measurement drag {sx,sy,cx,cy,r}
+let path = null;             // active freehand capture-area path [[x,y],...] in data px
+
+const $ = id => document.getElementById(id);
+const setStatus = t => $("status").textContent = t;
+
+// ---- zoom/pan view transform ----
+// canvas_px = data_px * view.scale + offset
+let view = { scale: 1, ox: 0, oy: 0 };
+
+function clampView() {
+  view.scale = Math.min(8, Math.max(1, view.scale));
+  // keep the image covering the canvas (no empty margins)
+  view.ox = Math.min(0, Math.max(cv.width * (1 - view.scale), view.ox));
+  view.oy = Math.min(0, Math.max(cv.height * (1 - view.scale), view.oy));
+}
+
+// ---- coordinate mapping: mouse -> data pixels (accounting for zoom) ----
+function toData(e) {
+  const r = cv.getBoundingClientRect();
+  const cx = (e.clientX - r.left) / r.width * cv.width;   // canvas pixels
+  const cy = (e.clientY - r.top) / r.height * cv.height;
+  return { x: (cx - view.ox) / view.scale, y: (cy - view.oy) / view.scale };
+}
+
+// ---- averaging inside a circle (data pixels) ----
+function circleStats(cx, cy, r) {
+  if (!DATA) return null;
+  const { w, h, sun, conf, occ } = DATA;
+  let sPlain = 0, sw = 0, wsum = 0, csum = 0, cnt = 0, tot = 0;
+  const x0 = Math.max(0, Math.floor(cx - r)), x1 = Math.min(w - 1, Math.ceil(cx + r));
+  const y0 = Math.max(0, Math.floor(cy - r)), y1 = Math.min(h - 1, Math.ceil(cy + r));
+  const r2 = r * r;
+  for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+    const dx = x - cx, dy = y - cy;
+    if (dx * dx + dy * dy > r2) continue;
+    tot++;
+    const i = y * w + x;
+    if (occ[i]) continue;
+    cnt++; sPlain += sun[i];
+    const c = conf[i]; sw += sun[i] * c; wsum += c; csum += c;
+  }
+  // Confidence-weighted average when we have signal, else fall back to a plain mean.
+  const pct = (wsum > 1e-3 ? sw / wsum : (cnt ? sPlain / cnt : 0)) * 100;
+  return { pct, cnt, tot, cov: tot ? cnt / tot : 0, rel: cnt ? csum / cnt : 0 };
+}
+
+// ---- drawing ----
+function circlePath(cx, cy, r) { ctx.beginPath(); ctx.arc(cx, cy, r, 0, 7); }
+
+// path: array of [x,y] in data pixels
+function polyPath(pts, close) {
+  ctx.beginPath();
+  pts.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]));
+  if (close) ctx.closePath();
+}
+const rgba = (t, a) => (t === "exclude" ? "rgba(224,113,95," : "rgba(55,214,122,") + a + ")";
+const shapeColor = t => (t === "exclude" ? "#e0715f" : "#37d67a");
+
+function label(cx, cy, lines, color, k = 1) {
+  const fs = Math.max(13, cv.width / 40) * k;   // constant on-screen size while zoomed
+  ctx.font = `600 ${fs}px system-ui, sans-serif`;
+  const pad = fs * 0.4;
+  const wds = lines.map(t => ctx.measureText(t).width);
+  const bw = Math.max(...wds) + pad * 2, bh = lines.length * fs * 1.25 + pad;
+  let bx = cx - bw / 2, by = cy - bh - 6 * k;
+  ctx.fillStyle = "rgba(10,12,18,0.82)";
+  ctx.strokeStyle = color; ctx.lineWidth = 2 * k;
+  ctx.beginPath(); ctx.rect(bx, by, bw, bh); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = "#fff"; ctx.textBaseline = "top";
+  lines.forEach((t, i) => ctx.fillText(t, bx + pad, by + pad * 0.6 + i * fs * 1.25));
+}
+
+function draw() {
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  ctx.setTransform(view.scale, 0, 0, view.scale, view.ox, view.oy);
+  const k = 1 / view.scale;   // keep stroke widths ~constant on screen while zoomed
+
+  if (BG) ctx.drawImage(BG, 0, 0, cv.width, cv.height);
+
+  // saved capture-area shapes (normalized polygons -> pixels)
+  for (const s of shapes) {
+    const pts = s.points.map(p => [p[0] * cv.width, p[1] * cv.height]);
+    polyPath(pts, true);
+    ctx.fillStyle = rgba(s.type, 0.15); ctx.fill();
+    ctx.strokeStyle = shapeColor(s.type); ctx.lineWidth = 2 * k;
+    ctx.setLineDash([8 * k, 5 * k]); ctx.stroke(); ctx.setLineDash([]);
+  }
+
+  // active measurement drag preview
+  if (drag) {
+    circlePath(drag.cx, drag.cy, drag.r);
+    ctx.strokeStyle = "#ffcf6b"; ctx.lineWidth = 2 * k; ctx.stroke();
+    const st = circleStats(drag.cx, drag.cy, drag.r);
+    if (st) {
+      const lines = st.cnt ? [`${st.pct.toFixed(0)}% sun`, `reliability ${(st.rel*100).toFixed(0)}%`]
+                           : ["blocked"];
+      label(drag.cx, drag.cy, lines, "#ffcf6b", k);
+    }
+  }
+
+  // active freehand capture-area path
+  if (path && path.length) {
+    polyPath(path, false);
+    ctx.strokeStyle = shapeColor(DRAWTYPE); ctx.lineWidth = 2.5 * k; ctx.stroke();
+    if (path.length > 2) {   // hint the closing edge
+      polyPath(path, true);
+      ctx.fillStyle = rgba(DRAWTYPE, 0.15); ctx.fill();
+      ctx.setLineDash([4 * k, 4 * k]); ctx.strokeStyle = shapeColor(DRAWTYPE);
+      ctx.beginPath(); ctx.moveTo(path[path.length-1][0], path[path.length-1][1]);
+      ctx.lineTo(path[0][0], path[0][1]); ctx.stroke(); ctx.setLineDash([]);
+    }
+  }
+}
+
+// ---- scroll-wheel zoom (toward the cursor) ----
+cv.addEventListener("wheel", e => {
+  e.preventDefault();
+  const r = cv.getBoundingClientRect();
+  const cx = (e.clientX - r.left) / r.width * cv.width;    // canvas px under cursor
+  const cy = (e.clientY - r.top) / r.height * cv.height;
+  const dataX = (cx - view.ox) / view.scale, dataY = (cy - view.oy) / view.scale;
+  const factor = Math.exp(-e.deltaY * 0.0015);            // smooth, direction-correct
+  view.scale *= factor;
+  view.scale = Math.min(8, Math.max(1, view.scale));
+  // keep the point under the cursor fixed
+  view.ox = cx - dataX * view.scale;
+  view.oy = cy - dataY * view.scale;
+  clampView();
+  draw();
+}, { passive: false });
+
+// double-click resets zoom to fit
+cv.addEventListener("dblclick", () => { view = { scale: 1, ox: 0, oy: 0 }; draw(); });
+
+// ---- pointer handlers ----
+let pan = null;                       // right-drag panning {sx,sy,ox,oy}
+cv.addEventListener("contextmenu", e => e.preventDefault());  // free the right button for pan
+
+cv.addEventListener("pointerdown", e => {
+  if (!DATA) { setStatus("Render a heat map first."); return; }
+  cv.setPointerCapture(e.pointerId);
+  if (e.button === 2) {               // right button: pan (only useful when zoomed)
+    pan = { sx: e.clientX, sy: e.clientY, ox: view.ox, oy: view.oy };
+    return;
+  }
+  const p = toData(e);
+  if (MODE === "measure") drag = { sx: p.x, sy: p.y, cx: p.x, cy: p.y, r: 3 };
+  else path = [[p.x, p.y]];       // start a freehand polygon
+  draw();
+});
+cv.addEventListener("pointermove", e => {
+  if (pan) {
+    const r = cv.getBoundingClientRect();
+    view.ox = pan.ox + (e.clientX - pan.sx) / r.width * cv.width;
+    view.oy = pan.oy + (e.clientY - pan.sy) / r.height * cv.height;
+    clampView(); draw();
+    return;
+  }
+  const p = toData(e);
+  if (drag) {
+    // measurement: drag DOWN grows, UP shrinks (radius = vertical distance from start)
+    drag.r = Math.max(3, p.y - drag.sy);
+    draw();
+  } else if (path) {
+    // freehand: append a point once the stylus/mouse has moved a little
+    const last = path[path.length - 1];
+    if (Math.hypot(p.x - last[0], p.y - last[1]) >= 2) { path.push([p.x, p.y]); draw(); }
+  }
+});
+cv.addEventListener("pointerup", e => {
+  if (pan) { pan = null; return; }
+  if (drag) {
+    const st = circleStats(drag.cx, drag.cy, drag.r);
+    showReadout(st);          // report the number...
+    drag = null;              // ...then the circle disappears
+  } else if (path) {
+    if (path.length >= 3) {       // close the loop into a normalized polygon
+      shapes.push({ type: DRAWTYPE,
+        points: path.map(p => [p[0] / cv.width, p[1] / cv.height]) });
+      updateAreaCount();
+    } else {
+      setStatus("Draw a longer loop to make a shape.");
+    }
+    path = null;
+  }
+  draw();
+});
+
+// ---- tool + mode toggles ----
+$("tools").addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b) return;
+  MODE = b.dataset.tool;
+  [...$("tools").children].forEach(x => x.classList.toggle("active", x === b));
+  $("measurePanel").classList.toggle("show", MODE === "measure");
+  $("areaPanel").classList.toggle("show", MODE === "area");
+});
+$("drawType").addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b) return;
+  DRAWTYPE = b.dataset.type;
+  [...$("drawType").children].forEach(x => x.classList.toggle("active", x === b));
+});
+$("modes").addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b) return;
+  VIEWMODE = b.dataset.mode;
+  [...$("modes").children].forEach(x => x.classList.toggle("active", x === b));
+});
+$("alpha").addEventListener("input", e => $("alphaVal").textContent = e.target.value);
+
+// Toggles only change the background image, not the data grid — just reload the PNG.
+async function rerenderBG() {
+  const days = selectedDays();
+  if (!days.length || !DATA) return;
+  try { await loadBG(days); draw(); } catch (_) {}
+}
+$("showHeat").addEventListener("change", rerenderBG);
+$("showShade").addEventListener("change", rerenderBG);
+
+function showReadout(st) {
+  const el = $("measureReadout");
+  if (!st || !st.cnt) {
+    el.innerHTML = `<div class="big">—</div><div class="sub">blocked / not measured here</div>`;
+    return;
+  }
+  el.innerHTML = `<div class="big">${st.pct.toFixed(0)}% sun</div>`
+    + `<div class="sub">reliability ${(st.rel*100).toFixed(0)}% · ${(st.cov*100).toFixed(0)}% of the circle visible</div>`;
+}
+
+$("undoShape").onclick = () => { shapes.pop(); updateAreaCount(); draw(); };
+$("clearShapes").onclick = () => { shapes = []; updateAreaCount(); draw(); };
+
+function updateAreaCount() {
+  const inc = shapes.filter(s => s.type !== "exclude").length;
+  const exc = shapes.filter(s => s.type === "exclude").length;
+  $("areaCount").textContent = shapes.length
+    ? `${inc} include, ${exc} exclude shape(s). Unsaved — click Save to apply.`
+    : "No capture-area shapes — the whole frame (minus the auto-detected tree) is measured.";
+}
+
+// ---- data / rendering ----
+function selectedDays() {
+  return [...document.querySelectorAll("#dayList input:checked")].map(c => c.value);
+}
+
+async function loadData(days) {
+  const q = `days=${days.join(",")}&mode=${VIEWMODE}`;
+  const buf = await (await fetch(`/api/data?${q}`)).arrayBuffer();
+  const dv = new DataView(buf);
+  const w = dv.getInt32(0, true), h = dv.getInt32(4, true), n = w * h;
+  let off = 8;
+  const sun = new Float32Array(buf, off, n); off += n * 4;
+  const conf = new Float32Array(buf, off, n); off += n * 4;
+  const occ = new Uint8Array(buf, off, n);
+  DATA = { w, h, sun, conf, occ };
+  cv.width = w; cv.height = h;
+}
+
+function loadBG(days) {
+  return new Promise((res, rej) => {
+    const heat = $("showHeat").checked ? 1 : 0, shade = $("showShade").checked ? 1 : 0;
+    const q = `days=${days.join(",")}&mode=${VIEWMODE}&alpha=${$("alpha").value}`
+            + `&heat=${heat}&shade=${shade}&t=${Date.now()}`;
+    const img = new Image();
+    img.onload = () => { BG = img; res(); };
+    img.onerror = rej;
+    img.src = `/api/heatmap.png?${q}`;
+  });
+}
+
+async function render() {
+  const days = selectedDays();
+  if (!days.length) { setStatus("Pick at least one analyzed day."); return; }
+  setStatus("Rendering…");
+  try {
+    await Promise.all([loadData(days), loadBG(days)]);
+    draw();
+    setStatus(`${days.length} day(s), view: ${VIEWMODE}.`);
+  } catch (err) {
+    setStatus("Could not render (are the days analyzed?).");
+  }
+}
+$("render").onclick = render;
+
+async function loadDays() {
+  const d = await (await fetch("/api/days")).json();
+  const analyzed = new Set(d.analyzed);
+  const list = $("dayList");
+  if (!d.captured.length) { list.innerHTML = "No captured days yet. Run capture first."; return; }
+  list.innerHTML = "";
+  for (const day of d.captured) {
+    const ok = analyzed.has(day);
+    const row = document.createElement("label");
+    row.className = "day";
+    row.innerHTML = `<input type="checkbox" value="${day}" ${ok ? "checked" : ""} ${ok ? "" : "disabled"}>
+      <span>${day}</span><span class="tag ${ok ? "" : "no"}">${ok ? "ready" : "needs analysis"}</span>`;
+    list.appendChild(row);
+  }
+}
+
+$("selAll").onclick = () => document.querySelectorAll("#dayList input:not(:disabled)").forEach(c => c.checked = true);
+$("selNone").onclick = () => document.querySelectorAll("#dayList input").forEach(c => c.checked = false);
+
+$("analyzePending").onclick = async () => {
+  setStatus("Analyzing pending days…");
+  const r = await (await fetch("/api/analyze", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ day: "__all__" })
+  })).json();
+  setStatus(`Analyzed ${r.analyzed.length} day(s).`);
+  await loadDays();
+};
+
+$("saveArea").onclick = async () => {
+  setStatus("Saving capture area and re-analyzing all days…");
+  const r = await (await fetch("/api/roi", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ shapes })
+  })).json();
+  setStatus(`Saved ${r.saved} shape(s); re-analyzed ${r.reanalyzed.length} day(s).`);
+  updateAreaCount();
+  if (selectedDays().length) render();   // refresh with the new mask applied
+};
+
+$("resetArea").onclick = async () => {
+  shapes = [];
+  updateAreaCount();
+  setStatus("Resetting to default and re-analyzing…");
+  const r = await (await fetch("/api/roi", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ shapes: [] })
+  })).json();
+  setStatus(`Reset. Re-analyzed ${r.reanalyzed.length} day(s); whole frame measured again.`);
+  if (selectedDays().length) render();
+};
+
+async function loadROI() {
+  const r = await (await fetch("/api/roi")).json();
+  shapes = r.shapes || [];
+  updateAreaCount();
+}
+
+(async function init() {
+  await loadDays();
+  await loadROI();
+  if (selectedDays().length) render();
+})();
+</script>
+</body>
+</html>
