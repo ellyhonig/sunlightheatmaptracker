@@ -45,6 +45,11 @@ def aggregate(cfg: Config, days: list[str], mode: str = "average") -> dict | Non
             return _match(d["outside_roi"].astype(np.float32), shp) > 0.5
         return np.zeros(shp, dtype=bool)
 
+    def _span(d):
+        return float(d["span_hours"]) if "span_hours" in d else 0.0
+
+    mean_span = float(np.mean([_span(d) for d in loaded]))
+
     if len(loaded) == 1:
         d = loaded[0]
         return {
@@ -54,6 +59,7 @@ def aggregate(cfg: Config, days: list[str], mode: str = "average") -> dict | Non
             "outside_roi": d["outside_roi"].astype(bool) if "outside_roi" in d
                            else np.zeros_like(d["occluded"], dtype=bool),
             "reference": d["reference"],
+            "span_hours": mean_span,
             "n_days": 1,
         }
 
@@ -102,6 +108,7 @@ def aggregate(cfg: Config, days: list[str], mode: str = "average") -> dict | Non
         "occluded": occluded,
         "outside_roi": outside_roi,
         "reference": reference,
+        "span_hours": mean_span,
         "n_days": len(loaded),
     }
 

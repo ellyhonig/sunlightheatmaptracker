@@ -74,6 +74,22 @@ def _list_day_frames(cfg: Config, day: str) -> list[Path]:
     return sorted(day_dir.glob("*.jpg"))
 
 
+def _frame_seconds(path: Path) -> float | None:
+    """Seconds-since-midnight from a HHMMSS.jpg capture filename."""
+    s = path.stem
+    if len(s) < 6 or not s[:6].isdigit():
+        return None
+    return int(s[0:2]) * 3600 + int(s[2:4]) * 60 + int(s[4:6])
+
+
+def _captured_span_hours(paths: list[Path]) -> float:
+    """Hours between the first and last captured frame of the day."""
+    secs = [t for t in (_frame_seconds(p) for p in paths) if t is not None]
+    if len(secs) < 2:
+        return 0.0
+    return (max(secs) - min(secs)) / 3600.0
+
+
 def _load_scaled(path: Path, max_width: int) -> np.ndarray | None:
     img = cv2.imread(str(path), cv2.IMREAD_COLOR)  # BGR
     if img is None:
@@ -234,6 +250,7 @@ def analyze_day(cfg: Config, day: str) -> dict | None:
         "reference": cv2.cvtColor(ref_img, cv2.COLOR_BGR2RGB),
         "n_frames": np.int32(n),
         "n_drift_corrected": np.int32(n_shifted),
+        "span_hours": np.float32(_captured_span_hours(paths)),
     }
 
 

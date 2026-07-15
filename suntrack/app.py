@@ -118,7 +118,8 @@ def api_data():
         + unmeasured.astype(np.uint8).tobytes()
     )
     return Response(buf, mimetype="application/octet-stream",
-                    headers={"Cache-Control": "no-store"})
+                    headers={"Cache-Control": "no-store",
+                             "X-Span-Hours": f"{float(result.get('span_hours', 0.0)):.3f}"})
 
 
 @app.route("/api/roi", methods=["GET", "POST"])

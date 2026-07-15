@@ -96,7 +96,9 @@
     <div class="tool-panel show" id="measurePanel">
       <div class="hint">Press on a spot, then <b>drag down to grow</b> the circle (drag up to shrink).
         Release to read the average % of daylight that area was in sun.</div>
-      <div id="measureReadout" class="readout">Measure a spot to see its sun %.</div>
+      <label>“Full sun” threshold: <span id="threshVal">6</span> h/day</label>
+      <input type="range" id="thresh" min="1" max="12" step="0.5" value="6">
+      <div id="measureReadout" class="readout">Measure a spot to see its sun hours.</div>
     </div>
 
     <div class="tool-panel" id="areaPanel">
@@ -144,6 +146,7 @@ let DATA = null;             // {w,h,sun:Float32Array,conf,occ:Uint8Array}
 let BG = null;               // heat-map background image
 let shapes = [];             // capture-area shapes, NORMALIZED {type,cx,cy,r}
 let drag = null;             // active measurement drag {sx,sy,cx,cy,r}
+let SPAN_HOURS = 0;          // captured daylight span (hrs) for the selected days
 let path = null;             // active freehand capture-area path [[x,y],...] in data px
 
 const $ = id => document.getElementById(id);
@@ -172,7 +175,10 @@ function toData(e) {
 function circleStats(cx, cy, r) {
   if (!DATA) return null;
   const { w, h, sun, conf, occ } = DATA;
-  let sPlain = 0, sw = 0, wsum = 0, csum = 0, cnt = 0, tot = 0;
+  let sPlain = 0, sw = 0, wsum = 0, csum = 0, cnt = 0, tot = 0, meet = 0;
+  const threshHrs = parseFloat($("thresh").value);
+  // A pixel "meets" the threshold if its hours of direct sun reach it.
+  const threshFrac = SPAN_HOURS > 0 ? threshHrs / SPAN_HOURS : 2;  // >1 => never meets
   const x0 = Math.max(0, Math.floor(cx - r)), x1 = Math.min(w - 1, Math.ceil(cx + r));
   const y0 = Math.max(0, Math.floor(cy - r)), y1 = Math.min(h - 1, Math.ceil(cy + r));
   const r2 = r * r;
@@ -184,10 +190,17 @@ function circleStats(cx, cy, r) {
     if (occ[i]) continue;
     cnt++; sPlain += sun[i];
     const c = conf[i]; sw += sun[i] * c; wsum += c; csum += c;
+    if (sun[i] >= threshFrac) meet++;
   }
   // Confidence-weighted average when we have signal, else fall back to a plain mean.
-  const pct = (wsum > 1e-3 ? sw / wsum : (cnt ? sPlain / cnt : 0)) * 100;
-  return { pct, cnt, tot, cov: tot ? cnt / tot : 0, rel: cnt ? csum / cnt : 0 };
+  const frac = wsum > 1e-3 ? sw / wsum : (cnt ? sPlain / cnt : 0);
+  return {
+    pct: frac * 100, cnt, tot,
+    cov: tot ? cnt / tot : 0, rel: cnt ? csum / cnt : 0,
+    hours: frac * SPAN_HOURS,           // avg hours of direct sun in the spot
+    meetPct: cnt ? meet / cnt * 100 : 0, // % of spot that reaches the threshold
+    threshHrs,
+  };
 }
 
 // ---- drawing ----
@@ -352,6 +365,7 @@ $("modes").addEventListener("click", e => {
   [...$("modes").children].forEach(x => x.classList.toggle("active", x === b));
 });
 $("alpha").addEventListener("input", e => $("alphaVal").textContent = e.target.value);
+$("thresh").addEventListener("input", e => $("threshVal").textContent = e.target.value);
 
 // Toggles only change the background image, not the data grid — just reload the PNG.
 async function rerenderBG() {
@@ -368,8 +382,12 @@ function showReadout(st) {
     el.innerHTML = `<div class="big">—</div><div class="sub">blocked / not measured here</div>`;
     return;
   }
-  el.innerHTML = `<div class="big">${st.pct.toFixed(0)}% sun</div>`
-    + `<div class="sub">reliability ${(st.rel*100).toFixed(0)}% · ${(st.cov*100).toFixed(0)}% of the circle visible</div>`;
+  const hrs = st.hours.toFixed(1);
+  el.innerHTML =
+      `<div class="big">${hrs} h sun</div>`
+    + `<div class="sub">${st.pct.toFixed(0)}% of the ${SPAN_HOURS.toFixed(1)} h captured</div>`
+    + `<div class="sub" style="margin-top:6px;">${st.meetPct.toFixed(0)}% of this spot reaches ≥ ${st.threshHrs} h/day</div>`
+    + `<div class="sub">reliability ${(st.rel*100).toFixed(0)}% · ${(st.cov*100).toFixed(0)}% visible</div>`;
 }
 
 $("undoShape").onclick = () => { shapes.pop(); updateAreaCount(); draw(); };
@@ -390,7 +408,9 @@ function selectedDays() {
 
 async function loadData(days) {
   const q = `days=${days.join(",")}&mode=${VIEWMODE}`;
-  const buf = await (await fetch(`/api/data?${q}`)).arrayBuffer();
+  const resp = await fetch(`/api/data?${q}`);
+  SPAN_HOURS = parseFloat(resp.headers.get("X-Span-Hours")) || 0;
+  const buf = await resp.arrayBuffer();
   const dv = new DataView(buf);
   const w = dv.getInt32(0, true), h = dv.getInt32(4, true), n = w * h;
   let off = 8;
